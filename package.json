@@ -1,0 +1,30 @@
+{
+  "name": "claude-chill-win",
+  "version": "0.1.0",
+  "description": "PTY proxy that fixes Claude Code terminal scroll-jumping on Windows",
+  "main": "dist/index.js",
+  "bin": {
+    "claude-chill-win": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs --target node18 --clean",
+    "dev": "tsx src/index.ts",
+    "test": "tsx tests/run.ts",
+    "test:claude": "tsx tests/run.ts --include-claude"
+  },
+  "keywords": ["claude", "terminal", "pty", "windows", "scroll-fix"],
+  "license": "MIT",
+  "devDependencies": {
+    "tsup": "^8.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.5.0",
+    "@types/node": "^20.0.0",
+    "@xterm/headless": "^5.5.0"
+  },
+  "dependencies": {
+    "node-pty": "^1.0.0"
+  }
+}

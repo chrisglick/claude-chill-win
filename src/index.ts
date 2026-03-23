@@ -3,13 +3,16 @@
  * claude-chill-win
  *
  * PTY proxy that fixes Claude Code's terminal scroll-jumping on Windows.
- * Batches terminal output with debounce + max-age flushing,
- * wraps in synchronized output for atomic rendering.
+ * Intercepts sync blocks, emulates screen state via xterm-headless,
+ * and renders only changed lines with full color preservation.
+ *
+ * Architecture follows davidbeesley/claude-chill (Rust, Linux/macOS)
+ * but reimplemented in TypeScript for Windows ConPTY compatibility.
  *
  * Usage:
  *   claude-chill-win claude              # Proxy claude command
  *   claude-chill-win claude -- -p "hi"   # Pass args to claude
- *   claude-chill-win --throttle 100 claude  # Custom throttle (ms)
+ *   claude-chill-win --fps 30 claude     # Custom frame rate
  *   claude-chill-win -- any-command      # Proxy any command
  */
 
@@ -19,22 +22,18 @@ function main() {
   const argv = process.argv.slice(2);
 
   // Parse our own flags
-  let throttleMs = 50;
-  let syncOutput = true;
+  let fps = 20;
 
   const filteredArgs: string[] = [];
   let i = 0;
   while (i < argv.length) {
-    if (argv[i] === '--throttle' && argv[i + 1]) {
-      throttleMs = parseInt(argv[i + 1], 10);
-      if (isNaN(throttleMs) || throttleMs < 0) {
-        console.error('Error: --throttle must be a non-negative integer');
+    if (argv[i] === '--fps' && argv[i + 1]) {
+      fps = parseInt(argv[i + 1], 10);
+      if (isNaN(fps) || fps < 1 || fps > 120) {
+        console.error('Error: --fps must be between 1 and 120');
         process.exit(1);
       }
       i += 2;
-    } else if (argv[i] === '--no-sync') {
-      syncOutput = false;
-      i += 1;
     } else if (argv[i] === '--help' || argv[i] === '-h') {
       printUsage();
       process.exit(0);
@@ -59,8 +58,7 @@ function main() {
   startProxy({
     command,
     args,
-    throttleMs,
-    syncOutput,
+    fps,
   });
 }
 
@@ -72,20 +70,24 @@ Usage:
   claude-chill-win [options] [--] <command> [args...]
 
 Options:
-  --throttle <ms>  Render throttle in milliseconds (default: 50)
-  --no-sync        Disable Synchronized Output wrapping
-  -h, --help       Show this help
+  --fps <N>    Render frame rate (default: 20, range: 1-120)
+  -h, --help   Show this help
 
 Examples:
   claude-chill-win claude                   # Run Claude Code through proxy
-  claude-chill-win --throttle 100 claude    # Slower updates, less flicker
+  claude-chill-win --fps 30 claude          # Higher frame rate, more responsive
+  claude-chill-win --fps 10 claude          # Lower frame rate, less CPU
   claude-chill-win -- claude -p "hello"     # Pass flags to claude
 
 How it works:
   Spawns the target command in a pseudoterminal (ConPTY on Windows),
-  batches rapid output bursts, and wraps each batch in Synchronized
-  Output escape sequences for atomic rendering. This prevents the
-  viewport jumping caused by Ink's cursor-repositioning render cycle.
+  intercepts Synchronized Output blocks (DEC mode 2026), feeds them
+  through an xterm-headless VT emulator, and renders only changed
+  lines with full SGR color reconstruction at a fixed frame rate.
+  Non-sync output passes through directly for zero-latency echo.
+
+  Based on davidbeesley/claude-chill (Rust, Linux/macOS), reimplemented
+  in TypeScript for Windows compatibility.
 `);
 }
 

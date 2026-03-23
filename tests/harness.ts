@@ -160,14 +160,13 @@ function runProxied(
   maxTimeout = 15000,
 ): Promise<{ terminal: Terminal; elapsed: number }> {
   // Run claude-chill-win proxy wrapping the command.
-  // Use --no-sync so synchronized output sequences don't affect comparison.
-  // The proxy passes through raw PTY output, just batched with throttle.
+  // The proxy intercepts sync blocks and diffs them via VT emulation.
   const proxyScript = path.resolve(__dirname, '..', 'src', 'index.ts');
 
   // On Windows, we need to invoke tsx via its full path to avoid cmd.exe nesting
   const tsxBin = path.resolve(__dirname, '..', 'node_modules', '.bin', 'tsx');
   const proxyCmd = tsxBin;
-  const proxyArgs = [proxyScript, '--no-sync', '--', command, ...args];
+  const proxyArgs = [proxyScript, '--', command, ...args];
 
   return runInPty(proxyCmd, proxyArgs, cols, rows, input, inputDelay, idleTimeout, maxTimeout);
 }

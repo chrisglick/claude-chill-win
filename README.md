@@ -8,93 +8,136 @@ Claude Code uses [Ink](https://github.com/vadimdemedes/ink) for its terminal UI,
 
 ## The Fix
 
-claude-chill-win sits between your terminal and Claude Code as a transparent PTY proxy. It:
+claude-chill-win sits between your terminal and Claude Code as a transparent PTY proxy. Instead of just batching output, it runs a full VT emulator ([xterm-headless](https://www.npmjs.com/package/@xterm/headless)) behind the scenes and only sends the **diff** to your terminal:
 
-1. **Batches output** — Collects rapid terminal updates using a debounce + max-age timer strategy
-2. **Wraps in synchronized output** — Each batch is wrapped in [DEC private mode 2026](https://gist.github.com/christianparpart/d8a62cc1ab659194571ec44513e5de92) escape sequences (`\x1b[?2026h` / `\x1b[?2026l`)
-3. **Atomic rendering** — The terminal buffers everything between BEGIN and END markers, then renders it all at once — no intermediate cursor jumping visible
+1. **VT emulation** — All child output feeds into an in-memory xterm terminal that tracks exact screen state (cells, colors, cursor position)
+2. **Sync block interception** — Detects [DEC mode 2026](https://gist.github.com/christianparpart/d8a62cc1ab659194571ec44513e5de92) synchronized output blocks that Ink uses for atomic renders
+3. **Diff rendering** — At a fixed frame rate (default 20 FPS), compares current screen state against the last rendered snapshot and emits only changed lines with full SGR color reconstruction
+4. **OSC stripping** — Removes shell integration marks (OSC 133) that cause Windows Terminal to create phantom collapsible sections
 
-The two-timer strategy prevents both flicker (debounce coalesces rapid bursts) and viewport smooshing (max-age forces periodic flushes during sustained output).
-
-**Supported terminals:** Windows Terminal 1.18+, iTerm2 3.5+, Kitty, Ghostty, foot, contour.
+The result: smooth, flicker-free output with full color preservation.
 
 ## Installation
+
+### From npm (recommended)
 
 ```bash
 npm install -g claude-chill-win
 ```
 
-Or run directly:
+### From source
 
 ```bash
-npx claude-chill-win claude
+git clone https://github.com/anthropics/claude-chill-win.git
+cd claude-chill-win
+npm install
+npm run build
+npm link
+```
+
+> **Note:** `node-pty` is a native module that requires build tools. On Windows, you need either:
+> - **Visual Studio Build Tools** with the "Desktop development with C++" workload, or
+> - `npm install -g windows-build-tools` (from an elevated prompt)
+
+### Verify installation
+
+```bash
+chill --help
 ```
 
 ## Usage
 
 ```bash
-# Run Claude Code through the proxy (default)
+# Run Claude Code through the proxy (this is all you need)
+chill claude
+
+# Or use the full name
 claude-chill-win claude
 
 # Pass arguments to Claude
-claude-chill-win -- claude -p "hello"
+chill -- claude -p "hello"
 
-# Custom throttle (higher = smoother but more latency)
-claude-chill-win --throttle 100 claude
+# Custom frame rate (higher = smoother, more CPU)
+chill --fps 30 claude
 
-# Disable synchronized output wrapping
-claude-chill-win --no-sync claude
+# Lower frame rate (less CPU, slightly choppier)
+chill --fps 10 claude
 
-# Proxy any command (not just Claude)
-claude-chill-win -- any-command --with-args
+# Proxy any command, not just Claude
+chill -- vim
+chill -- htop
 ```
 
 ### Options
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--throttle <ms>` | `50` | Render throttle in milliseconds |
-| `--no-sync` | `false` | Disable synchronized output wrapping |
+| `--fps <N>` | `20` | Render frame rate, 1-120 (20 = 50ms per frame) |
 | `-h, --help` | | Show help |
+
+### Making it your default
+
+Add a shell alias so `claude` always runs through chill:
+
+**PowerShell** (`$PROFILE`):
+```powershell
+function claude { chill claude @args }
+```
+
+**Bash/Zsh** (`.bashrc` / `.zshrc`):
+```bash
+alias claude='chill claude'
+```
 
 ## How It Works
 
 ```
-┌─────────────┐     ┌──────────────────┐     ┌─────────────┐
-│  Your        │     │  claude-chill-win │     │  Claude     │
-│  Terminal    │◄───►│  (PTY proxy)     │◄───►│  Code       │
-│              │     │                  │     │  (child PTY)│
-└─────────────┘     └──────────────────┘     └─────────────┘
-                          │
-                    ┌─────┴─────┐
-                    │ Debounce  │ Coalesces rapid Ink render bursts
-                    │ Max-age   │ Forces flush every ~150ms
-                    │ Sync wrap │ DEC 2026 atomic rendering
-                    │ Buffer cap│ 64KB max prevents OOM
-                    └───────────┘
+┌─────────────┐     ┌──────────────────────────────┐     ┌─────────────┐
+│  Your        │     │  claude-chill-win             │     │  Claude     │
+│  Terminal    │◄────│  (PTY proxy)                 │◄───►│  Code       │
+│              │     │                              │     │  (child PTY)│
+└─────────────┘     └──────────────────────────────┘     └─────────────┘
+       ▲                        │
+       │                 ┌──────┴──────┐
+       │                 │ SyncParser  │ Splits output into sync/passthrough
+       │                 │ OscStripper │ Removes OSC 133 shell marks
+  Only changed           │ DiffEngine  │ xterm-headless VT emulator
+  lines + SGR            │  └ render() │ Compares snapshots, emits diff
+       │                 │ 20 FPS loop │ Fixed-rate render tick
+       │                 └─────────────┘
+       │
+  ┌────┴────┐
+  │ \e[2K   │  Per-line: cursor-move → clear → cell content + SGR colors
+  │ \e[?25l │  Cursor hidden during update, restored after
+  └─────────┘
 ```
 
-- **Input** flows directly from your terminal to the child PTY (zero overhead)
-- **Output** is batched, sync-wrapped, and flushed to your terminal atomically
-- **Resize** events propagate from your terminal to the child PTY
+- **Input** flows directly from your terminal to the child PTY (zero latency)
+- **Output** goes through the VT emulator; only changed lines are rendered to your terminal
+- **Colors** are fully reconstructed — palette, 256-color, and RGB/truecolor
+- **Resize** events propagate to both the child PTY and the VT emulator
 - **Exit codes** pass through from child to parent
 - **Ctrl+C** is forwarded to the child process via the PTY
 
 ## Development
 
 ```bash
-# Run in development mode
+# Run in development mode (no build needed)
 npx tsx src/index.ts claude
 
-# Run the A/B test suite (compares direct vs proxied screen states)
-npm test
+# Run the diff engine unit tests
+npx tsx tests/diff.test.ts
 
-# Include Claude Code scenarios in tests
-npm run test:claude
+# Type check
+npx tsc --noEmit
 
 # Build for distribution
 npm run build
 ```
+
+## Credits
+
+Architecture follows [davidbeesley/claude-chill](https://github.com/davidbeesley/claude-chill) (Rust, Linux/macOS), reimplemented in TypeScript for Windows ConPTY compatibility.
 
 ## License
 

@@ -4,7 +4,8 @@
   "description": "PTY proxy that fixes Claude Code terminal scroll-jumping on Windows",
   "main": "dist/index.js",
   "bin": {
-    "claude-chill-win": "dist/index.js"
+    "claude-chill-win": "dist/index.js",
+    "chill": "dist/index.js"
   },
   "files": [
     "dist"
